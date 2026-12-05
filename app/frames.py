@@ -28,8 +28,15 @@ ICMP_ECHO_REQUEST = 8
 ARP_OP_REQUEST = 1
 ARP_OP_REPLY = 2
 
-# 探测 ICMP 标识符（"VG"），序列号直接使用演练内探测序号
+# 探测 ICMP 标识符（"VG"）
 PROBE_IDENT = 0x5647
+
+# 探测载荷魔数与结构：GVPN + 32 位完整探测序号 + 64 位发送 monotonic。
+# 线上 ICMP 首部的 seq 字段只有 16 位、序号变大时会自然回绕；
+# 主机匹配应答以载荷里的完整 32 位序号为准（见 parse_probe_payload）。
+PROBE_MAGIC = b"GVPN"
+PROBE_PAYLOAD_FMT = "!4sId"
+PROBE_PAYLOAD_SIZE = struct.calcsize(PROBE_PAYLOAD_FMT)
 
 
 # --------------------------------------------------------------------------- #
@@ -180,11 +187,35 @@ def parse_ipv4(packet: bytes) -> Optional[Ipv4Info]:
 
 def build_probe_frame(host_mac: str, vmac: str, host_ip: str, vip: str,
                       seq: int, send_mono: float) -> bytes:
-    """主机发出的探测帧：ICMP Echo Request，载荷携带序号与发送单调时钟。"""
-    data = struct.pack("!4sId", b"GVPN", seq, send_mono)
-    icmp = build_icmp_echo(ICMP_ECHO_REQUEST, PROBE_IDENT, seq, data)
+    """主机发出的探测帧：ICMP Echo Request，载荷携带完整序号与发送单调时钟。
+
+    ``seq`` 为演练内单调递增的完整序号（不回绕）；ICMP 首部只放低 16 位，
+    完整 32 位序号写入载荷，供应答匹配时认准对应探测（首部序号回绕也不串号）。
+    """
+    data = struct.pack(PROBE_PAYLOAD_FMT, PROBE_MAGIC, seq, send_mono)
+    icmp = build_icmp_echo(ICMP_ECHO_REQUEST, PROBE_IDENT, seq & 0xFFFF, data)
     ip = build_ipv4(str_ip(host_ip), str_ip(vip), 1, icmp, ident=PROBE_IDENT)
     return build_ethernet(str_mac(vmac), str_mac(host_mac), ETH_P_IP, ip)
+
+
+@dataclass
+class ProbePayload:
+    seq: int
+    sent_mono: float
+
+
+def parse_probe_payload(data: bytes) -> Optional[ProbePayload]:
+    """解析 ICMP 载荷中的 GVPN 探测信息；非本探测载荷返回 None。
+
+    序号按无符号 32 位完整解析（与发送端一致，不依赖 16 位 ICMP 首部序号），
+    因此 ICMP 首部序号回绕后仍能认准对应的探测。
+    """
+    if len(data) != PROBE_PAYLOAD_SIZE:
+        return None
+    magic, seq, sent_mono = struct.unpack(PROBE_PAYLOAD_FMT, data)
+    if magic != PROBE_MAGIC:
+        return None
+    return ProbePayload(seq=seq, sent_mono=sent_mono)
 
 
 # --------------------------------------------------------------------------- #

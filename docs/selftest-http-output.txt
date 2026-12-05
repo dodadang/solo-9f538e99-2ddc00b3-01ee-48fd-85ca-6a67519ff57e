@@ -9,8 +9,8 @@
 
 == 场景① 正常换机（首份 GARP 正常到达） ==
   配置: {"probe_start_s": 0.3, "probe_interval_s": 0.4, "probe_stop_s": 5.6, "switch_at_s": 2.0, "aging_s": 6.0, "garp_max": 3, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false}
-  已创建 drill_id=0dc1a9e19918，等待演练结束（约 6.6s）...
-  结束 status=completed 墙钟=6.8s 恢复=True 恢复耗时=0.301s
+  已创建 drill_id=ab5a686fe4ec，等待演练结束（约 6.6s）...
+  结束 status=completed 墙钟=6.9s 恢复=True 恢复耗时=0.3s
   [PASS] 演练正常结束
   [PASS] 无引擎异常事件
   [PASS] 结果回显配置一致
@@ -28,8 +28,8 @@
 
 == 场景② 首份通告丢失（丢帧占额度，第二份成功） ==
   配置: {"probe_start_s": 0.3, "probe_interval_s": 0.4, "probe_stop_s": 5.6, "switch_at_s": 2.0, "aging_s": 6.0, "garp_max": 2, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": true}
-  已创建 drill_id=a0894be69e41，等待演练结束（约 6.6s）...
-  结束 status=completed 墙钟=6.6s 恢复=True 恢复耗时=0.7003s
+  已创建 drill_id=aaf0b4169810，等待演练结束（约 6.6s）...
+  结束 status=completed 墙钟=6.8s 恢复=True 恢复耗时=0.7007s
   [PASS] 演练正常结束
   [PASS] 无引擎异常事件
   [PASS] 结果回显配置一致
@@ -46,8 +46,8 @@
 
 == 场景③ 额度用尽后的老化（唯一 GARP 丢失，老化后泛洪恢复） ==
   配置: {"probe_start_s": 0.2, "probe_interval_s": 0.3, "probe_stop_s": 7.4, "switch_at_s": 1.5, "aging_s": 2.0, "garp_max": 1, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": true}
-  已创建 drill_id=11413d143cf3，等待演练结束（约 8.4s）...
-  结束 status=completed 墙钟=8.6s 恢复=True 恢复耗时=1.9999s
+  已创建 drill_id=ea7eb7bfeca4，等待演练结束（约 8.4s）...
+  结束 status=completed 墙钟=8.7s 恢复=True 恢复耗时=1.9996s
   [PASS] 演练正常结束
   [PASS] 无引擎异常事件
   [PASS] 结果回显配置一致
@@ -65,7 +65,7 @@
 
 == 场景④ 始终无应答（无 GARP、老化未到，报尚未恢复） ==
   配置: {"probe_start_s": 0.2, "probe_interval_s": 0.25, "probe_stop_s": 3.0, "switch_at_s": 1.0, "aging_s": 60.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false}
-  已创建 drill_id=fb3c34846f03，等待演练结束（约 4.0s）...
+  已创建 drill_id=7eb2047e6949，等待演练结束（约 4.0s）...
   结束 status=completed 墙钟=4.1s 恢复=False 恢复耗时=Nones
   [PASS] 演练正常结束
   [PASS] 无引擎异常事件
@@ -79,6 +79,68 @@
   [PASS] 所有切换后探测均被送往旧 P1 且无应答
   [PASS] 不应出现 recovery_detected 事件
 
+== 场景⑤ 满额回收+迟到回包（cap=3，时限0.3s，回包延迟0.7s，老化1s 保证全程有回包） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 3.0, "switch_at_s": 1.0, "aging_s": 1.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false, "probe_record_cap": 3, "reply_timeout_s": 0.3, "record_full_policy": "skip_sample", "reply_delay_s": 0.7}
+  已创建 drill_id=3bdf739625c8，等待演练结束（约 4.5s）...
+  结束 status=completed 墙钟=4.1s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 所有应答都晚于时限：不能触发恢复
+  [PASS] 本场景总有可回收记录，采样点全部实发、无跳过
+  [PASS] 网格 0.2~3.0 间隔 0.2 共 15 个采样点全部实发
+  [PASS] 结束时实际保留条数恰为上限 3
+  [PASS] probes 明细数组长度等于实际保留条数
+  [PASS] 回收条数 = 实发数 − 保留数（最早发出的已超时记录先回收）
+  [PASS] 事件流含明细回收事件
+  [PASS] 全部实发探测均超过每包应答时限判超时
+  [PASS] 至少有一个延迟回包被实测到（泛洪恢复后的探测拿到迟到回包：明细还在=迟到，已回收=孤儿）
+  [PASS] 迟到+孤儿回包总数不超过实发探测数（每探测至多一个回包）
+  [PASS] 每探测仅一个回包，无重复应答
+  [PASS] 时限内有效应答为 0，主机只给时限内回包记账
+  [PASS] 累计口径：切换后探测全部未有效应答（不受明细回收影响）
+  [PASS] 保留明细全部带 timed_out 标记且未记账
+  [PASS] 保留明细为最后发出的若干条（最早发出的先被回收）
+  [PASS] 事件流含超时事件
+  [PASS] 事件流含迟到回包事件（不记账）
+  [PASS] 事件流含孤儿回包事件（明细已回收）
+
+== 场景⑥ 满额且全在等应答→跳过采样点（skip_sample，时限2s 内不超时） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 2.0, "switch_at_s": 1.0, "aging_s": 60.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false, "probe_record_cap": 3, "reply_timeout_s": 2.0, "record_full_policy": "skip_sample", "reply_delay_s": 0.5}
+  已创建 drill_id=9b6dd0c36265，等待演练结束（约 3.2s）...
+  结束 status=completed 墙钟=3.0s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 切换后探测走旧端口无应答：不恢复
+  [PASS] 满额且全在等应答期间至少跳过 1 个采样点
+  [PASS] 计划采样点 = 实发数 + 跳过数（守恒）
+  [PASS] 结束时保留条数恰为上限
+  [PASS] 存在明细回收（超时记录回收后才能继续发）
+  [PASS] probes 明细数组长度等于实际保留条数
+  [PASS] 事件流含采样点跳过事件
+  [PASS] 事件流含明细回收事件
+  [PASS] 每次跳过发生时保留条数都等于上限（证明当时确实满额）
+  [PASS] 切换后无时限内有效应答
+
+== 场景⑦ 满额等待空位（wait_for_slot，回包延迟0.5s，按原停发时刻停发） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 1.0, "switch_at_s": 0.8, "aging_s": 60.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false, "probe_record_cap": 2, "reply_timeout_s": 0.9, "record_full_policy": "wait_for_slot", "reply_delay_s": 0.5}
+  已创建 drill_id=e32132891fc8，等待演练结束（约 2.2s）...
+  结束 status=completed 墙钟=2.0s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 切换后探测无有效应答：不恢复
+  [PASS] 网格 0.2~1.0 共 5 个计划采样点
+  [PASS] 计划采样点 = 实发数 + 跳过数（守恒）
+  [PASS] 等待策略生效：应答回收出空位后补发，实发数超过记录上限
+  [PASS] 到停发时刻仍满额：至少 1 个采样点等不到空位被跳过
+  [PASS] 保留条数等于上限 2
+  [PASS] 等待期间有记录应答后被回收，腾出补发空位
+  [PASS] 事件流含等待至停发后的跳过事件
+  [PASS] 跳过事件带实际等待秒数 waited_s（证明走的是等待而非直接跳过）
+  [PASS] 最后一条实发探测不晚于 probe_stop_s 之后一个网格抖动，仍按原定时间停发
+
 ==============================================================================
-汇总: 场景 4 个，断言 52 条，通过 52 条，失败 0 条
+汇总: 场景 7 个，断言 99 条，通过 99 条，失败 0 条
 自测结果: ✅ 全部通过

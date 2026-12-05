@@ -80,6 +80,11 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <button class="preset" data-preset="aging">③ 额度用尽后老化</button>
       <button class="preset" data-preset="never">④ 始终无应答</button>
     </div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="preset" data-preset="cap">⑤ 满额+迟到回包</button>
+      <button class="preset" data-preset="full_skip">⑥ 满额跳过</button>
+      <button class="preset" data-preset="full_wait">⑦ 满额等待</button>
+    </div>
 
     <label class="f"><span>探测开始时刻 probe_start_s（秒）</span>
       <input type="number" id="probe_start_s" step="0.1" min="0"></label>
@@ -99,6 +104,18 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <input type="number" id="garp_start_offset_s" step="0.1" min="0"></label>
     <label class="chk"><input type="checkbox" id="lose_first_garp">
       <span>模拟首份无偿 ARP 在到达交换机前丢失（仍占额度）</span></label>
+    <label class="f"><span>探测记录上限 probe_record_cap（条，0=不限；待回包与查询明细共用）</span>
+      <input type="number" id="probe_record_cap" step="1" min="0" max="100000"></label>
+    <label class="f"><span>每包应答时限 reply_timeout_s（秒，0=不限；超时后回包按迟到处理）</span>
+      <input type="number" id="reply_timeout_s" step="0.05" min="0"></label>
+    <label class="f"><span>满额且全在等应答时 record_full_policy</span>
+      <input type="text" id="record_full_policy" list="policy_list" value="skip_sample">
+      <datalist id="policy_list">
+        <option value="skip_sample">跳过该采样点</option>
+        <option value="wait_for_slot">等待空位再补发（仍按停发时刻停发）</option>
+      </datalist></label>
+    <label class="f"><span>(测试用)路由器应答延迟 reply_delay_s（秒，0=立即）</span>
+      <input type="number" id="reply_delay_s" step="0.05" min="0"></label>
 
     <div class="row" style="margin-top:14px">
       <button class="primary" id="startBtn">▶ 发起演练</button>
@@ -123,6 +140,12 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <div class="card"><div class="k">GARP 实发 / 到达 / 丢失</div>
         <div class="v" id="cGarp" style="font-size:16px">—</div></div>
       <div class="card"><div class="k">演练耗时</div><div class="v" id="cElapsed">—</div></div>
+      <div class="card"><div class="k">实发 / 计划采样点 / 跳过</div>
+        <div class="v" id="cSent" style="font-size:16px">—</div></div>
+      <div class="card"><div class="k">保留明细 / 已回收</div>
+        <div class="v" id="cRetained" style="font-size:16px">—</div></div>
+      <div class="card"><div class="k">超时 / 迟到 / 重复 / 孤儿回包</div>
+        <div class="v" id="cTimeout" style="font-size:15px">—</div></div>
     </div>
 
     <div class="tabs">
@@ -141,9 +164,10 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <div id="tab-probes" class="tabpane hidden">
       <div class="scroll"><table>
         <thead><tr><th>#</th><th>发送 t(s)</th><th>切换后</th><th>交换机路径</th>
-          <th>应答 t(s)</th><th>状态</th></tr></thead>
+          <th>应答 t(s)</th><th>RTT(ms)</th><th>状态</th></tr></thead>
         <tbody id="probesBody"></tbody>
       </table></div>
+      <div class="hint">仅展示当前保留明细（达上限被回收的记录不在表中，但上方计数为整轮累计值）。</div>
     </div>
     <div id="tab-mac" class="tabpane hidden">
       <div class="scroll"><table>
@@ -156,16 +180,31 @@ INDEX_HTML = r"""<!DOCTYPE html>
 
 <script>
 const FIELDS = ["probe_start_s","probe_interval_s","probe_stop_s","switch_at_s",
-  "aging_s","garp_max","garp_interval_s","garp_start_offset_s"];
+  "aging_s","garp_max","garp_interval_s","garp_start_offset_s",
+  "probe_record_cap","reply_timeout_s","record_full_policy","reply_delay_s"];
+const INT_FIELDS = new Set(["garp_max","probe_record_cap"]);
 const PRESETS = {
   normal: {probe_start_s:0.3, probe_interval_s:0.4, probe_stop_s:5.6, switch_at_s:2.0,
-           aging_s:6.0, garp_max:3, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false},
+           aging_s:6.0, garp_max:3, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false,
+           probe_record_cap:0, reply_timeout_s:0.0, record_full_policy:"skip_sample", reply_delay_s:0.0},
   loss:   {probe_start_s:0.3, probe_interval_s:0.4, probe_stop_s:5.6, switch_at_s:2.0,
-           aging_s:6.0, garp_max:2, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:true},
+           aging_s:6.0, garp_max:2, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:true,
+           probe_record_cap:0, reply_timeout_s:0.0, record_full_policy:"skip_sample", reply_delay_s:0.0},
   aging:  {probe_start_s:0.2, probe_interval_s:0.3, probe_stop_s:7.4, switch_at_s:1.5,
-           aging_s:2.0, garp_max:1, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:true},
+           aging_s:2.0, garp_max:1, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:true,
+           probe_record_cap:0, reply_timeout_s:0.0, record_full_policy:"skip_sample", reply_delay_s:0.0},
   never:  {probe_start_s:0.2, probe_interval_s:0.25, probe_stop_s:3.0, switch_at_s:1.0,
-           aging_s:60.0, garp_max:0, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false}
+           aging_s:60.0, garp_max:0, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false,
+           probe_record_cap:0, reply_timeout_s:0.0, record_full_policy:"skip_sample", reply_delay_s:0.0},
+  cap:    {probe_start_s:0.2, probe_interval_s:0.2, probe_stop_s:3.0, switch_at_s:1.0,
+           aging_s:1.0, garp_max:0, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false,
+           probe_record_cap:3, reply_timeout_s:0.3, record_full_policy:"skip_sample", reply_delay_s:0.7},
+  full_skip: {probe_start_s:0.2, probe_interval_s:0.2, probe_stop_s:2.0, switch_at_s:1.0,
+           aging_s:60.0, garp_max:0, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false,
+           probe_record_cap:3, reply_timeout_s:2.0, record_full_policy:"skip_sample", reply_delay_s:0.5},
+  full_wait: {probe_start_s:0.2, probe_interval_s:0.2, probe_stop_s:1.0, switch_at_s:0.8,
+           aging_s:60.0, garp_max:0, garp_interval_s:0.5, garp_start_offset_s:0.0, lose_first_garp:false,
+           probe_record_cap:2, reply_timeout_s:0.9, record_full_policy:"wait_for_slot", reply_delay_s:0.5}
 };
 let pollTimer = null, currentId = null;
 
@@ -175,8 +214,11 @@ function applyConfig(cfg){
 }
 function readConfig(){
   const cfg = {};
-  FIELDS.forEach(k => { cfg[k] = (k === "garp_max") ? parseInt(document.getElementById(k).value, 10)
-                                                 : parseFloat(document.getElementById(k).value); });
+  FIELDS.forEach(k => {
+    const el = document.getElementById(k);
+    if (k === "record_full_policy") { cfg[k] = el.value || "skip_sample"; return; }
+    cfg[k] = INT_FIELDS.has(k) ? parseInt(el.value, 10) : parseFloat(el.value);
+  });
   cfg.lose_first_garp = document.getElementById("lose_first_garp").checked;
   return cfg;
 }
@@ -210,6 +252,13 @@ function render(r){
     r.garp_sent + " / " + r.garp_delivered + " / " + r.garp_lost +
     ' <span class="muted">(上限' + r.garp_quota + ")</span>";
   document.getElementById("cElapsed").textContent = r.elapsed_s == null ? "—" : r.elapsed_s.toFixed(2) + " s";
+  document.getElementById("cSent").textContent =
+    r.probes_total + ' / <span class="muted">' + r.probes_sampling_points + " / " + r.probes_skipped + "</span>";
+  document.getElementById("cRetained").textContent =
+    r.probes_retained + ' / <span class="muted">' + r.probes_evicted + "</span>";
+  document.getElementById("cTimeout").textContent =
+    r.probes_timed_out + " / " + r.probes_late_replies + " / " +
+    r.probes_duplicate_replies + " / " + r.probes_orphan_replies;
 
   document.getElementById("eventsBody").innerHTML = r.events.map(e =>
     '<tr><td class="mono muted">' + e.t_s.toFixed(2) + '</td>' +
@@ -217,13 +266,19 @@ function render(r){
     '<td class="mono">' + esc(e.event) + '</td>' +
     '<td><pre class="detail mono muted">' + esc(fmtDetail(e.detail)) + '</pre></td></tr>').join("");
 
-  document.getElementById("probesBody").innerHTML = r.probes.map(p =>
-    '<tr><td class="mono">#' + p.seq + '</td><td class="mono">' + p.sent_at_s.toFixed(2) + '</td>' +
-    '<td>' + (p.post_switch ? '<span class="tag">是</span>' : '<span class="muted">否</span>') + '</td>' +
-    '<td class="mono">' + esc(p.switch_path || "—") + '</td>' +
-    '<td class="mono">' + (p.reply_at_s == null ? "—" : p.reply_at_s.toFixed(3)) + '</td>' +
-    '<td>' + (p.answered ? '<span style="color:var(--ok)">应答</span>'
-                         : '<span style="color:var(--bad)">丢失</span>') + '</td></tr>').join("");
+  document.getElementById("probesBody").innerHTML = r.probes.map(p => {
+    let status;
+    if (p.answered) status = '<span style="color:var(--ok)">有效应答</span>';
+    else if (p.late) status = '<span style="color:var(--warn)">迟到(未记账)</span>';
+    else if (p.timed_out) status = '<span style="color:var(--bad)">超时</span>';
+    else status = '<span class="muted">等待中</span>';
+    return '<tr><td class="mono">#' + p.seq + '</td><td class="mono">' + p.sent_at_s.toFixed(2) + '</td>' +
+      '<td>' + (p.post_switch ? '<span class="tag">是</span>' : '<span class="muted">否</span>') + '</td>' +
+      '<td class="mono">' + esc(p.switch_path || "—") + '</td>' +
+      '<td class="mono">' + (p.reply_at_s == null ? "—" : p.reply_at_s.toFixed(3)) + '</td>' +
+      '<td class="mono">' + (p.rtt_ms == null ? "—" : p.rtt_ms.toFixed(3)) + '</td>' +
+      '<td>' + status + '</td></tr>';
+  }).join("");
 
   document.getElementById("macBody").innerHTML = r.mac_table.map(m =>
     '<tr><td class="mono">' + esc(m.mac) + '</td><td>' + esc(m.port_label) +

@@ -1,18 +1,25 @@
 """FastAPI 请求/响应数据模型。
 
 ``DrillConfig`` 的字段就是 Swagger（/docs）中 "Try it out" 可设置的演练参数。
-四个题目点名的参数为：
+题目点名的参数为：
 
 * ``probe_start_s`` / ``probe_interval_s`` / ``probe_stop_s`` —— 探测时刻；
 * ``switch_at_s`` —— 虚拟网关换机（旧机→新机）时刻；
 * ``aging_s`` —— 交换机 MAC 表项老化时间；
 * ``garp_max`` —— 新机无偿 ARP 通告发包上限（丢失也占额度）。
+
+高频/长时间探测本轮新增：
+
+* ``probe_record_cap`` —— 探测记录上限（待回包与查询明细共用，0=不限）；
+* ``reply_timeout_s`` —— 每包应答时限（0=不限），超时后的回包按迟到处理；
+* ``record_full_policy`` —— 满额且全在等应答时跳过采样点或等待空位；
+* ``reply_delay_s`` —— 测试用路由器应答延迟，用于制造迟到回包。
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -86,6 +93,40 @@ class DrillConfig(BaseModel):
         json_schema_extra={"example": False},
     )
 
+    # ---- 高频/长时间探测：记录上限与每包应答时限（本轮新增） ----
+    probe_record_cap: int = Field(
+        default=0, ge=0, le=100000,
+        title="探测记录上限(条，0=不限)",
+        description="待回包（在途/未超时）的探测记录与留作查询的明细记录共用此上限。"
+                    "满额时优先回收“最早发出且已应答或已超时”的记录；"
+                    "若全部记录都在等应答，则按 record_full_policy 处理（跳过该采样点或等待空位）。"
+                    "0 表示不限制（默认，兼容原行为）。",
+        json_schema_extra={"example": 0},
+    )
+    reply_timeout_s: float = Field(
+        default=0.0, ge=0, le=300,
+        title="每包应答时限(秒，0=不限)",
+        description="单个探测发出后等待匹配应答的时限。超过时限仍未实收有效应答即判超时，"
+                    "该记录转为可被上限回收；之后到达的匹配应答属于迟到应答，只记事件、不再记账。"
+                    "0 表示不限制（默认，兼容原行为）。",
+        json_schema_extra={"example": 0.0},
+    )
+    record_full_policy: Literal["skip_sample", "wait_for_slot"] = Field(
+        default="skip_sample",
+        title="记录满额且全在等应答时的策略",
+        description="skip_sample=跳过当前采样点（累计 probes_skipped，后续网格点照常尝试）；"
+                    "wait_for_slot=在原网格时刻等待，直到有记录超时/应答回收出空位再补发，"
+                    "但仍按 probe_stop_s 原定时间停发（等不到空位的网格点同样计入跳过数）。",
+        json_schema_extra={"example": "skip_sample"},
+    )
+    reply_delay_s: float = Field(
+        default=0.0, ge=0, le=60,
+        title="(测试用)路由器应答延迟秒数",
+        description="仅用于演练/自测：让 active 路由器把 ICMP Echo Reply 延迟该秒数再发，"
+                    "以制造超过应答时限的“迟到回包”。0=立即应答（默认，不影响正常行为）。",
+        json_schema_extra={"example": 0.0},
+    )
+
     @model_validator(mode="after")
     def _validate_schedule(self) -> "DrillConfig":
         if self.probe_stop_s < self.probe_start_s:
@@ -121,7 +162,14 @@ class ProbeRecordOut(BaseModel):
         description="交换机转发决策，如 forward:p1_old / flood_unknown_unicast / flood_broadcast",
     )
     reply_at_s: Optional[float] = Field(default=None, description="主机收到匹配应答的时刻（秒）")
-    answered: bool
+    answered: bool = Field(description="是否在应答时限内实收过匹配应答（每探测仅记一次）")
+    timed_out: bool = Field(default=False, description="是否已超过 reply_timeout_s 仍无有效应答")
+    late: bool = Field(default=False, description="时限之后才收到匹配应答（迟到，不记账）")
+    rtt_ms: Optional[float] = Field(default=None, description="有效应答往返时延（毫秒）；迟到应答不计入")
+    evicted: bool = Field(
+        default=False,
+        description="该明细是否因记录上限被回收（true 的记录只会出现在运行期，最终结果中已删除）",
+    )
 
 
 class EventOut(BaseModel):
@@ -162,15 +210,31 @@ class DrillResult(BaseModel):
         default=None, description="参考口径：首个应答时刻 - 切换后首条探测发送时刻"
     )
 
-    # ---- 丢失/实发计数 ----
-    probes_total: int
+    # ---- 丢失/实发计数（均为整轮累计值：明细被回收后照样可查） ----
+    probes_total: int = Field(description="整轮累计实际发出的探测数（不含跳过的采样点；明细回收不影响该计数）")
+    probes_sampling_points: int = Field(
+        description="原探测网格上计划过的采样点总数（含实际未发出的点）",
+    )
+    probes_skipped: int = Field(
+        description="因记录满额且全部在等应答而未发出的采样点数（两种满额策略下都统计）",
+    )
+    probes_evicted: int = Field(description="因达到记录上限被回收的明细条数（累计）")
+    probes_retained: int = Field(description="演练结束时实际保留、可在 probes 中查到的明细条数")
+    probes_timed_out: int = Field(description="超过每包应答时限仍无有效应答的探测数（累计）")
+    probes_late_replies: int = Field(
+        description="时限之后才到达匹配应答的探测数（迟到只记事件，不重复记账；累计）",
+    )
+    probes_duplicate_replies: int = Field(description="对已记账探测重复到达的匹配应答数（累计）")
+    probes_orphan_replies: int = Field(
+        description="到达时明细已被回收而无法匹配的 UDP 应答数（ICMP 序号回绕时也按载荷全序号识别）",
+    )
     probes_after_switch: int
     probes_answered_after_switch: int
     lost_probes_before_recovery: int = Field(
-        description="恢复瞬间之前，切换后已发但未收到应答的探测数；未恢复时等于全部未应答探测数"
+        description="恢复瞬间之前，切换后已发但未收到有效应答的探测数；未恢复时等于全部未应答探测数"
     )
     probes_unanswered_after_switch: int = Field(
-        description="演练结束时切换后仍无匹配应答的探测总数"
+        description="演练结束时切换后仍无有效应答（未答或超时）的探测总数（累计，含已回收明细）"
     )
     garp_quota: int
     garp_sent: int = Field(description="新机无偿 ARP 实际发出份数（含在链路中丢失的）")

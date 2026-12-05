@@ -19,8 +19,16 @@
 * MAC 表项按 ``aging_s`` 懒检查 + 周期扫描老化；
 * 切换时刻旧机停止应答（静默），交换机不会因为旧机静默而主动清表；
 * 新机在额度内发送无偿 ARP；首份可被模拟在到达交换机前丢弃，丢帧仍占额度；
-* 恢复口径：只统计切换后发出的探测，以主机收到的**首个匹配应答**计时；
-* 全程无应答则 ``recovered=False``，结论为“尚未恢复”。
+* 探测记录上限 ``probe_record_cap`` 由待回包与查询明细共用：满额先回收最早发出的
+  已应答/超时记录；全部在等应答时按 ``record_full_policy`` 跳过采样点或等待空位
+  （等待也不超过 ``probe_stop_s``，到时仍满额则跳过并停发）；
+* 每包应答时限 ``reply_timeout_s``：超时未实收有效应答即判超时，其后到达的匹配应答
+  按迟到处理、只记事件不记账；重复应答与回收后孤儿应答分别计数；
+* 主机只给时限内经 UDP 实收的匹配应答记一次账；ICMP 首部 16 位序号回绕时，
+  以载荷中的完整 32 位序号认准对应探测；
+* 恢复口径：只统计换机后**实发**探测的首个时限内有效应答（被跳过的采样点不参与）；
+* 所有计数为整轮累计值，明细回收后照样可查，另报实际保留条数与未发采样点数；
+* 全程无有效应答则 ``recovered=False``，结论为“尚未恢复”。
 """
 
 from __future__ import annotations
@@ -127,6 +135,24 @@ class ProbeRecord:
     path: Optional[str] = None
     reply_mono: Optional[float] = None
     reply_t: Optional[float] = None
+    rtt_ms: Optional[float] = None
+    timed_out: bool = False
+    late: bool = False
+
+    @property
+    def answered(self) -> bool:
+        """时限内实收过有效应答（每探测仅一次）。"""
+        return self.reply_mono is not None
+
+    @property
+    def pending(self) -> bool:
+        """仍在等应答：未答且未超时。"""
+        return self.reply_mono is None and not self.timed_out
+
+    @property
+    def reclaimable(self) -> bool:
+        """可被记录上限回收：已应答或已超时。"""
+        return self.answered or self.timed_out
 
 
 class DrillEngine:
@@ -151,9 +177,24 @@ class DrillEngine:
         # 交换机 MAC 学习表：MAC 字节 -> 表项
         self.mac_table: dict[bytes, MacEntry] = {}
 
-        # 探测记录
+        # 探测记录：key 为完整 32 位探测序号（ICMP 首部 16 位回绕也不串号）
         self.probes: dict[int, ProbeRecord] = {}
         self._next_seq = 0
+
+        # 整轮累计计数（明细被回收后依然保留，结果中照常可查）
+        self.probes_sent_total = 0          # 实际发出的探测数
+        self.probes_sampling_points = 0     # 网格上计划过的采样点数（含跳过）
+        self.probes_skipped = 0             # 满额且全在等应答而未发的采样点
+        self.probes_evicted = 0             # 因记录上限被回收的明细数
+        self.probes_timed_out = 0           # 超时探测数
+        self.probes_late_replies = 0        # 迟到应答数（不记账）
+        self.probes_duplicate_replies = 0   # 重复应答数
+        self.probes_orphan_replies = 0      # 明细已回收、无法匹配的应答数
+        # 累计口径（不能只看当前保留明细，因为明细可能已被回收）
+        self._all_answered_total = 0        # 时限内实收有效应答的探测总数（每探测一次）
+        self._post_sent_total = 0           # 切换后实发探测数
+        self._post_answered_total = 0       # 切换后探测中实收有效应答数
+        self._post_timed_out_total = 0      # 切换后探测中超时数
 
         # 无偿 ARP 计数：sent=新机实发（含丢失），delivered=到达交换机，lost=链路丢弃
         self.garp_sent = 0
@@ -224,6 +265,10 @@ class DrillEngine:
                 asyncio.create_task(self._switch_schedule(), name="switch-schedule"),
                 asyncio.create_task(self._probe_schedule(), name="probe-schedule"),
             ]
+            if self.cfg.reply_timeout_s > 0:
+                self._tasks.append(
+                    asyncio.create_task(self._timeout_reaper(), name="timeout-reaper")
+                )
 
             # 演练窗口 = 探测停止时刻 + 1 秒收包宽限
             end_s = self.cfg.probe_stop_s + 1.0
@@ -283,6 +328,9 @@ class DrillEngine:
     async def _finish(self) -> None:
         if self.status != "running":
             return
+        # 收包宽限结束：若配置了每包时限，把仍在等应答的记录在收尾前统一判一次超时
+        if self.cfg.reply_timeout_s > 0:
+            self._timeout_sweep()
         self._closing = True
         for task in self._tasks:
             task.cancel()
@@ -375,6 +423,15 @@ class DrillEngine:
     # 时间线任务
     # ------------------------------------------------------------------ #
     async def _probe_schedule(self) -> None:
+        """按原探测网格驱动发送；记录上限满额时按策略跳过或等待。
+
+        口径：
+        * 每个网格点都计入 ``probes_sampling_points``（计划采样点）；
+        * 只有真正发出的点才计入 ``probes_sent_total``；
+        * 满额且全在等应答：skip_sample 直接跳过该点；wait_for_slot 等待空位，
+          但到达 ``probe_stop_s`` 仍无空位则同样跳过，并按原定时间停发。
+        """
+        cap = self.cfg.probe_record_cap
         k = 0
         while not self._closing:
             send_t = self.cfg.probe_start_s + k * self.cfg.probe_interval_s
@@ -383,38 +440,173 @@ class DrillEngine:
             await self.sleep_until_rel(send_t)
             if self._closing:
                 return
+            self.probes_sampling_points += 1
 
-            self._next_seq += 1
-            seq = self._next_seq
-            now_mono = time.monotonic()
-            post_switch = (
-                self.switch_mono is not None and now_mono >= self.switch_mono - 1e-9
-            )
-            rec = ProbeRecord(
-                seq=seq,
-                sent_mono=now_mono,
-                sent_t=self.rel_t(now_mono),
-                post_switch=post_switch,
-            )
-            self.probes[seq] = rec
-            if post_switch and self.first_post_probe_mono is None:
-                self.first_post_probe_mono = now_mono
-                self.first_post_probe_t = rec.sent_t
+            if cap > 0 and len(self.probes) >= cap:
+                if self.cfg.record_full_policy == "skip_sample":
+                    # 先回收最早发出的已应答/超时记录；只有“全在等应答”才跳过该采样点
+                    if self._reclaim_oldest() is None:
+                        self._skip_sample(k, send_t, reason="记录上限满额且全部记录在等应答")
+                        k += 1
+                        continue
+                else:
+                    # wait_for_slot：在该网格时刻等待空位（超时/应答产生可回收记录后立即回收）；
+                    # 到达 probe_stop_s 仍无空位则同样跳过，并按原定时间停发
+                    waited = await self._wait_for_slot(send_t)
+                    if self._closing:
+                        return
+                    if len(self.probes) >= cap:
+                        self._skip_sample(
+                            k, send_t,
+                            reason="等待至探测停发时刻仍无空位（全部记录在等应答）",
+                            waited_s=round(waited, 4),
+                        )
+                        k += 1
+                        continue
 
-            frame = F.build_probe_frame(
-                HOST_MAC, VIRTUAL_MAC, HOST_IP, VIRTUAL_IP, seq, now_mono
-            )
-            self.host_ep.send(frame, self._sw_addr(P_HOST))  # type: ignore[union-attr]
-            self.log(
-                "probe_sent",
-                seq=seq,
-                at_s=round(rec.sent_t, 4),
-                post_switch=post_switch,
-                frame_len=len(frame),
-                dst_mac=VIRTUAL_MAC,
-                dst_ip=VIRTUAL_IP,
-            )
+            self._send_probe()
             k += 1
+
+    def _skip_sample(self, grid_index: int, planned_t: float, reason: str,
+                     waited_s: Optional[float] = None) -> None:
+        self.probes_skipped += 1
+        detail: dict[str, Any] = {
+            "grid_index": grid_index,
+            "planned_at_s": round(planned_t, 4),
+            "reason": reason,
+            "record_cap": self.cfg.probe_record_cap,
+            "retained_records": len(self.probes),
+            "skipped_total": self.probes_skipped,
+        }
+        if waited_s is not None:
+            detail["waited_s"] = waited_s
+        self.log("probe_sample_skipped", level="warning", **detail)
+
+    async def _wait_for_slot(self, planned_t: float) -> float:
+        """等到记录数低于上限或到达 probe_stop_s；返回实际等待秒数。
+
+        等待期间一旦有记录超时或收到应答（变为可回收），立即回收最早的可回收记录。
+        """
+        cap = self.cfg.probe_record_cap
+        start_mono = time.monotonic()
+        stop_mono = self.t0_mono + self.cfg.probe_stop_s
+        while len(self.probes) >= cap and not self._closing:
+            if time.monotonic() >= stop_mono - 1e-9:
+                break
+            self._reclaim_oldest()
+            if len(self.probes) < cap:
+                break
+            await asyncio.sleep(min(0.005, max(0.0, stop_mono - time.monotonic())))
+        return time.monotonic() - start_mono
+
+    def _send_probe(self) -> None:
+        """在当前时刻实际发出一个探测（含上限回收、序号与事件）。"""
+        cap = self.cfg.probe_record_cap
+        if cap > 0 and len(self.probes) >= cap:
+            # 防御：正常调度不会走到这里（满额已在调度处处理）
+            self._reclaim_oldest()
+
+        self._next_seq += 1
+        seq = self._next_seq
+        now_mono = time.monotonic()
+        post_switch = (
+            self.switch_mono is not None and now_mono >= self.switch_mono - 1e-9
+        )
+        rec = ProbeRecord(
+            seq=seq,
+            sent_mono=now_mono,
+            sent_t=self.rel_t(now_mono),
+            post_switch=post_switch,
+        )
+        self.probes[seq] = rec
+        self.probes_sent_total += 1
+        if post_switch:
+            self._post_sent_total += 1
+        if post_switch and self.first_post_probe_mono is None:
+            self.first_post_probe_mono = now_mono
+            self.first_post_probe_t = rec.sent_t
+
+        frame = F.build_probe_frame(
+            HOST_MAC, VIRTUAL_MAC, HOST_IP, VIRTUAL_IP, seq, now_mono
+        )
+        self.host_ep.send(frame, self._sw_addr(P_HOST))  # type: ignore[union-attr]
+        self.log(
+            "probe_sent",
+            seq=seq,
+            icmp_seq16=seq & 0xFFFF,
+            at_s=round(rec.sent_t, 4),
+            post_switch=post_switch,
+            frame_len=len(frame),
+            dst_mac=VIRTUAL_MAC,
+            dst_ip=VIRTUAL_IP,
+            retained_records=len(self.probes),
+            record_cap=cap if cap > 0 else None,
+        )
+
+    # ------------------------------------------------------------------ #
+    # 记录上限回收与每包超时
+    # ------------------------------------------------------------------ #
+    def _reclaim_oldest(self) -> Optional[int]:
+        """回收“最早发出且已应答或已超时”的一条明细；无可回收记录时返回 None。"""
+        victim_seq: Optional[int] = None
+        victim: Optional[ProbeRecord] = None
+        for seq, rec in self.probes.items():
+            if not rec.reclaimable:
+                continue
+            if victim is None or rec.sent_mono < victim.sent_mono:
+                victim, victim_seq = rec, seq
+        if victim is None:
+            return None
+        self.probes.pop(victim_seq, None)
+        self.probes_evicted += 1
+        self.log(
+            "probe_record_evicted",
+            level="warning",
+            seq=victim_seq,
+            sent_at_s=round(victim.sent_t, 4),
+            reason="已应答" if victim.answered else "已超时",
+            answered=victim.answered,
+            timed_out=victim.timed_out,
+            late=victim.late,
+            evicted_total=self.probes_evicted,
+            retained_records=len(self.probes),
+            record_cap=self.cfg.probe_record_cap,
+        )
+        return victim_seq
+
+    def _timeout_sweep(self, now_mono: Optional[float] = None) -> int:
+        """把超过每包应答时限、仍在等应答的记录标记为超时。"""
+        if self.cfg.reply_timeout_s <= 0:
+            return 0
+        now_mono = now_mono if now_mono is not None else time.monotonic()
+        expired = 0
+        for rec in self.probes.values():
+            if not rec.pending:
+                continue
+            if now_mono - rec.sent_mono > self.cfg.reply_timeout_s:
+                rec.timed_out = True
+                self.probes_timed_out += 1
+                if rec.post_switch:
+                    self._post_timed_out_total += 1
+                expired += 1
+                self.log(
+                    "probe_timeout",
+                    level="warning",
+                    seq=rec.seq,
+                    sent_at_s=round(rec.sent_t, 4),
+                    post_switch=rec.post_switch,
+                    timeout_s=self.cfg.reply_timeout_s,
+                    timed_out_total=self.probes_timed_out,
+                    note="超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账",
+                )
+        return expired
+
+    async def _timeout_reaper(self) -> None:
+        # 扫描粒度取时限的 1/10，并限制在 5ms~100ms，保证秒级/亚秒级配置都能及时判超时
+        interval = max(0.005, min(0.1, self.cfg.reply_timeout_s / 10.0))
+        while not self._closing:
+            await asyncio.sleep(interval)
+            self._timeout_sweep()
 
     async def _switch_schedule(self) -> None:
         await self.sleep_until_rel(self.cfg.switch_at_s)
@@ -512,7 +704,8 @@ class DrillEngine:
         # 3) 转发决策
         path = self._forward(ingress, frame, dst_mac)
 
-        # 4) 把交换机决策回注到对应探测记录，便于结果核对路径
+        # 4) 把交换机决策回注到对应探测记录，便于结果核对路径。
+        #    以 ICMP 载荷里的完整 32 位序号为准（首部 16 位序号回绕也不串号）。
         if frame.ethertype == F.ETH_P_IP:
             ip_info = F.parse_ipv4(frame.payload)
             if (
@@ -522,9 +715,19 @@ class DrillEngine:
                 and ip_info.icmp.icmp_type == F.ICMP_ECHO_REQUEST
                 and ip_info.dst == F.str_ip(VIRTUAL_IP)
             ):
-                rec = self.probes.get(ip_info.icmp.seq)
+                payload = F.parse_probe_payload(ip_info.icmp.data)
+                seq = payload.seq if payload is not None else ip_info.icmp.seq
+                rec = self.probes.get(seq)
                 if rec is not None:
                     rec.path = path
+                else:
+                    self.log(
+                        "probe_detail_missing_on_switch",
+                        level="info",
+                        seq=seq,
+                        icmp_seq16=seq & 0xFFFF,
+                        note="探测明细已被上限回收，交换机路径不再回注（整轮计数不受影响）",
+                    )
 
     def _learn_source(self, ingress: str, src_mac: bytes, src_text: str, ethertype: int) -> None:
         now_mono = time.monotonic()
@@ -675,36 +878,85 @@ class DrillEngine:
         ):
             return
 
-        seq = ip_info.icmp.seq
-        rec = self.probes.get(seq)
-        if rec is None or rec.reply_mono is not None:
-            return  # 非本演练探测或重复应答
-
+        icmp = ip_info.icmp
+        # 只认本演练探测标识；序号以载荷完整 32 位为准，ICMP 首部 16 位回绕也能认准
+        if icmp.ident != F.PROBE_IDENT:
+            return
+        payload = F.parse_probe_payload(icmp.data)
+        if payload is None:
+            return
+        seq = payload.seq
         now_mono = time.monotonic()
+
+        rec = self.probes.get(seq)
+        if rec is None:
+            # 明细已被上限回收：UDP 包确为匹配应答，但已无处记账
+            self.probes_orphan_replies += 1
+            self.log(
+                "probe_reply_orphan",
+                level="warning",
+                seq=seq,
+                icmp_seq16=seq & 0xFFFF,
+                reply_at_s=round(self.rel_t(now_mono), 4),
+                orphan_total=self.probes_orphan_replies,
+                note="匹配应答经 UDP 实收，但对应明细已被记录上限回收；整轮计数不回退",
+            )
+            return
+
+        # 每探测只记一次账：重复实收的匹配应答只计数、不改状态
+        if rec.answered:
+            self.probes_duplicate_replies += 1
+            self.log(
+                "probe_reply_duplicate",
+                level="info",
+                seq=seq,
+                reply_at_s=round(self.rel_t(now_mono), 4),
+                first_reply_at_s=round(rec.reply_t or 0.0, 4),
+                duplicate_total=self.probes_duplicate_replies,
+            )
+            return
+
+        # 已超时：迟到应答只记事件与计数，不再记账（恢复判定也不认）
+        if rec.timed_out:
+            self.probes_late_replies += 1
+            rec.late = True
+            self.log(
+                "probe_reply_late",
+                level="warning",
+                seq=seq,
+                sent_at_s=round(rec.sent_t, 4),
+                reply_at_s=round(self.rel_t(now_mono), 4),
+                timeout_s=self.cfg.reply_timeout_s,
+                late_total=self.probes_late_replies,
+                note="应答在每包应答时限之后才实收：不重复记账、不触发恢复",
+            )
+            return
+
+        # ---- 时限内首次实收的匹配应答：唯一一次记账 ----
         rec.reply_mono = now_mono
         rec.reply_t = self.rel_t(now_mono)
-        rtt_ms = (now_mono - rec.sent_mono) * 1000.0
+        rec.rtt_ms = round((now_mono - rec.sent_mono) * 1000.0, 3)
+        self._all_answered_total += 1
+        if rec.post_switch:
+            self._post_answered_total += 1
         self.log(
             "probe_reply_received",
             seq=seq,
+            icmp_seq16=seq & 0xFFFF,
             reply_at_s=round(rec.reply_t, 4),
-            rtt_ms=round(rtt_ms, 3),
+            rtt_ms=rec.rtt_ms,
             post_switch=rec.post_switch,
             switch_path=rec.path,
         )
 
-        # 恢复判定：只认切换后发出的探测，按首个实收应答计时
+        # 恢复判定：只认切换后实发探测的首个有效（时限内实收）应答
         if rec.post_switch and not self.recovered:
             self.recovered = True
             self.recovery_mono = now_mono
             self.recovery_t = rec.reply_t
             self.recovery_seq = seq
-            # 恢复瞬间快照：此前已发、但此刻仍无应答的切换后探测 = “此前丢失的探测”
-            self.lost_before_recovery = sum(
-                1
-                for r in self.probes.values()
-                if r.post_switch and r.sent_mono < now_mono and r.reply_mono is None
-            )
+            # 恢复瞬间快照：此前已发、但此刻仍无有效应答的切换后探测
+            self.lost_before_recovery = self._count_lost_post_switch(now_mono)
             self.log(
                 "recovery_detected",
                 level="success",
@@ -718,8 +970,21 @@ class DrillEngine:
                 ),
                 lost_probes_before_recovery=self.lost_before_recovery,
                 switch_path=rec.path,
-                message="收到切换后首个匹配应答，虚拟网关业务恢复",
+                message="收到切换后实发探测的首个时限内匹配应答，虚拟网关业务恢复",
             )
+
+    def _count_lost_post_switch(self, now_mono: float) -> int:
+        """切换后已发、但在给定时刻仍无有效应答的探测数（累计口径，含已回收明细）。
+
+        = 切换后累计实发数 − 切换后累计有效应答数
+          − 当前保留明细中“恰在该时刻或之后才发出”的切换后探测。
+        """
+        sent_at_or_after = sum(
+            1
+            for r in self.probes.values()
+            if r.post_switch and r.sent_mono >= now_mono - 1e-9
+        )
+        return self._post_sent_total - self._post_answered_total - sent_at_or_after
 
     # ------------------------------------------------------------------ #
     # 路由器收帧：只有 active 角色才转发/应答
@@ -781,6 +1046,23 @@ class DrillEngine:
         )
         # 应答帧：目的 MAC = 探测方（主机）源 MAC；源 MAC = 共用虚拟 MAC
         reply_frame = F.build_ethernet(frame.src_mac, VMAC_BYTES, F.ETH_P_IP, reply_ip)
+
+        delay = self.cfg.reply_delay_s
+        if delay > 0:
+            # 测试用：延迟回包，配合 reply_timeout_s 制造“迟到回包”
+            loop = asyncio.get_running_loop()
+            loop.call_later(
+                delay,
+                lambda: ep.send(reply_frame, self._sw_addr(sw_port))
+                if not self._closing else None,
+            )
+            self.log(
+                "router_echo_reply_delayed",
+                level="info", by=role, seq=icmp.seq, delay_s=delay,
+                frame_len=len(reply_frame),
+            )
+            return
+
         ep.send(reply_frame, self._sw_addr(sw_port))
         self.log("router_echo_reply", by=role, seq=icmp.seq, frame_len=len(reply_frame))
 
@@ -788,13 +1070,21 @@ class DrillEngine:
     # 统计与结果
     # ------------------------------------------------------------------ #
     def _counters(self) -> dict[str, int]:
-        post = [r for r in self.probes.values() if r.post_switch]
-        answered = sum(1 for r in post if r.reply_mono is not None)
+        """整轮累计计数；明细被回收后仍以累计计数器为准。"""
+        unanswered_post = self._post_sent_total - self._post_answered_total
         return {
-            "probes_total": len(self.probes),
-            "probes_after_switch": len(post),
-            "probes_answered_after_switch": answered,
-            "probes_unanswered_after_switch": len(post) - answered,
+            "probes_total": self.probes_sent_total,
+            "probes_sampling_points": self.probes_sampling_points,
+            "probes_skipped": self.probes_skipped,
+            "probes_evicted": self.probes_evicted,
+            "probes_retained": len(self.probes),
+            "probes_timed_out": self.probes_timed_out,
+            "probes_late_replies": self.probes_late_replies,
+            "probes_duplicate_replies": self.probes_duplicate_replies,
+            "probes_orphan_replies": self.probes_orphan_replies,
+            "probes_after_switch": self._post_sent_total,
+            "probes_answered_after_switch": self._post_answered_total,
+            "probes_unanswered_after_switch": unanswered_post,
         }
 
     def _recovery_seconds(self) -> Optional[float]:
@@ -816,12 +1106,19 @@ class DrillEngine:
             return "演练引擎异常终止，详见 events 中的 engine_error。"
         if self.status == "cancelled":
             return "演练已被手动取消。"
+        skip_note = (
+            f"；另有 {self.probes_skipped} 个采样点因记录满额未发出"
+            if self.probes_skipped else ""
+        )
         if self.recovered:
             return (
-                f"已恢复：切换后第 {self.recovery_seq} 号探测收到首个实收应答，"
-                f"距切换 {self._recovery_seconds():.3f} 秒"
+                f"已恢复：切换后第 {self.recovery_seq} 号实发探测收到首个时限内有效应答，"
+                f"距切换 {self._recovery_seconds():.3f} 秒{skip_note}"
             )
-        return "尚未恢复：演练窗口结束前，未收到任何切换后探测的匹配应答。"
+        return (
+            "尚未恢复：演练窗口结束前，未收到任何切换后实发探测的时限内匹配应答。"
+            + skip_note
+        )
 
     def to_result(self) -> DrillResult:
         counters = self._counters()
@@ -851,7 +1148,11 @@ class DrillEngine:
                 post_switch=r.post_switch,
                 switch_path=r.path,
                 reply_at_s=round(r.reply_t, 4) if r.reply_t is not None else None,
-                answered=r.reply_mono is not None,
+                answered=r.answered,
+                timed_out=r.timed_out,
+                late=r.late,
+                rtt_ms=r.rtt_ms,
+                evicted=False,  # 能出现在结果里的都是当前保留明细；已回收的不在此列
             )
             for r in (self.probes[s] for s in sorted(self.probes))
         ]

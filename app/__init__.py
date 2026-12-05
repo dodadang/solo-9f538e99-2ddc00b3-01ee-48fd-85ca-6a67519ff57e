@@ -8,4 +8,4 @@
 - ``app.main``    FastAPI 路由、/docs 接口与内置控制台页面。
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

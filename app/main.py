@@ -41,18 +41,32 @@ API_DESCRIPTION = """
 * 交换机只按**实收帧源 MAC** 学习；未知单播（表项缺失/老化）向其余端口**泛洪**；
 * 新机在 `garp_max` 额度内补发无偿 ARP；`lose_first_garp=true` 时首份通告
   在到达交换机前被丢弃，**丢失也占额度**；
-* 恢复时长只以**切换后发出的探测**为准，按主机收到的**首个匹配应答**计算
-  （`recovery_seconds_from_switch = 首个应答时刻 - 实际切换时刻`）；
-* 演练结束仍无应答则 `recovered=false`，结论为“**尚未恢复**”。
+* 恢复时长只以**换机后实发探测**为准，按主机经 UDP **实收的首个时限内匹配应答**计算
+  （`recovery_seconds_from_switch = 首个有效应答时刻 - 实际切换时刻`）；
+* 演练结束仍无有效应答则 `recovered=false`，结论为“**尚未恢复**”。
+
+### 高频/长时间探测：记录上限与每包应答时限
+
+* `probe_record_cap`：本轮**探测记录上限**，待回包记录与留作查询的明细共用；
+  满额先回收**最早发出且已应答或已超时**的记录；若全部在等应答，
+  按 `record_full_policy` 跳过采样点（`skip_sample`，默认）或等待空位再发
+  （`wait_for_slot`，仍按 `probe_stop_s` 原定时间停发）。
+* `reply_timeout_s`：**每包应答时限**。超时未收到有效应答即判超时；之后到达的
+  匹配应答记为“迟到”，只记事件、不再记账。主机只给时限内经 UDP 实收的匹配应答记一次账，
+  重复应答、明细回收后的孤儿应答分别计数。
+* ICMP 首部 16 位序号回绕时，按探测载荷中的完整 32 位序号认准对应探测。
+* 明细回收后，结果中的各项计数仍是**整轮累计值**，并另报 `probes_retained`
+  （实际保留条数）与 `probes_skipped`（未发的采样点数）。
 
 ### 使用方式
 
 1. 在 `/docs` 打开 `POST /api/drills`，填写参数（或用默认值）后 **Execute**；
 2. 复制返回的 `drill_id`，轮询 `GET /api/drills/{drill_id}`（或打开根页面看实时面板）；
 3. 结果中包含恢复耗时、恢复探测序号、恢复前丢失探测数、GARP 实发/到达/丢失数，
-   以及完整事件流与每条探测的交换机路径，可逐项核对。
+   以及记录上限/超时/迟到/回收/跳过计数、完整事件流与每条保留探测的交换机路径，可逐项核对。
 
-自测脚本：`scripts/selftest.py`（覆盖正常换机、首份通告丢失、额度用尽后老化、始终无应答）。
+自测脚本：`scripts/selftest.py`（覆盖正常换机、首份通告丢失、额度用尽后老化、始终无应答、
+满额回收、迟到回包、明细回收、满额跳过/等待与 ICMP 序号回绕）。
 """
 
 app = FastAPI(
@@ -137,6 +151,12 @@ def list_drills() -> list[dict[str, object]]:
             "aging_s": engine.cfg.aging_s,
             "garp_max": engine.cfg.garp_max,
             "lose_first_garp": engine.cfg.lose_first_garp,
+            "probe_record_cap": engine.cfg.probe_record_cap,
+            "reply_timeout_s": engine.cfg.reply_timeout_s,
+            "record_full_policy": engine.cfg.record_full_policy,
+            "probes_total": engine.probes_sent_total,
+            "probes_retained": len(engine.probes),
+            "probes_skipped": engine.probes_skipped,
         }
         for engine in sorted(DRILLS.values(), key=lambda e: e.created_at, reverse=True)
     ]

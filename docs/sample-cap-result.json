@@ -1,0 +1,1331 @@
+{
+  "drill_id": "cap00000001",
+  "status": "completed",
+  "config": {
+    "probe_start_s": 0.2,
+    "probe_interval_s": 0.2,
+    "probe_stop_s": 3.0,
+    "switch_at_s": 1.0,
+    "aging_s": 1.0,
+    "garp_max": 0,
+    "garp_interval_s": 0.5,
+    "garp_start_offset_s": 0.0,
+    "lose_first_garp": false,
+    "probe_record_cap": 3,
+    "reply_timeout_s": 0.3,
+    "record_full_policy": "skip_sample",
+    "reply_delay_s": 0.7
+  },
+  "created_at": "2026-12-05T22:36:07.311224+00:00",
+  "finished_at": "2026-12-05T22:36:11.312869+00:00",
+  "elapsed_s": 4.0017,
+  "recovered": false,
+  "message": "尚未恢复：演练窗口结束前，未收到任何切换后实发探测的时限内匹配应答。",
+  "switch_actual_at_s": 1.0004,
+  "first_post_switch_probe_at_s": 1.0004,
+  "first_reply_at_s": null,
+  "recovery_probe_seq": null,
+  "recovery_seconds_from_switch": null,
+  "recovery_seconds_from_first_probe": null,
+  "probes_total": 15,
+  "probes_sampling_points": 15,
+  "probes_skipped": 0,
+  "probes_evicted": 12,
+  "probes_retained": 3,
+  "probes_timed_out": 15,
+  "probes_late_replies": 3,
+  "probes_duplicate_replies": 0,
+  "probes_orphan_replies": 4,
+  "probes_after_switch": 11,
+  "probes_answered_after_switch": 0,
+  "lost_probes_before_recovery": 11,
+  "probes_unanswered_after_switch": 11,
+  "garp_quota": 0,
+  "garp_sent": 0,
+  "garp_delivered": 0,
+  "garp_lost": 0,
+  "mac_table": [
+    {
+      "mac": "02:00:00:00:00:01",
+      "port_id": "p2_new",
+      "port_label": "P2-新机侧",
+      "age_s": 0.2988,
+      "learn_count": 3
+    },
+    {
+      "mac": "02:10:00:00:00:0a",
+      "port_id": "p0_host",
+      "port_label": "P0-主机侧",
+      "age_s": 0.9999,
+      "learn_count": 15
+    }
+  ],
+  "events": [
+    {
+      "t_s": 0.0005,
+      "level": "info",
+      "event": "drill_started",
+      "detail": {
+        "config": {
+          "probe_start_s": 0.2,
+          "probe_interval_s": 0.2,
+          "probe_stop_s": 3.0,
+          "switch_at_s": 1.0,
+          "aging_s": 1.0,
+          "garp_max": 0,
+          "garp_interval_s": 0.5,
+          "garp_start_offset_s": 0.0,
+          "lose_first_garp": false,
+          "probe_record_cap": 3,
+          "reply_timeout_s": 0.3,
+          "record_full_policy": "skip_sample",
+          "reply_delay_s": 0.7
+        },
+        "identities": {
+          "virtual_mac": "02:00:00:00:00:01",
+          "virtual_ip": "192.168.10.1",
+          "host_mac": "02:10:00:00:00:0a",
+          "host_ip": "192.168.10.10"
+        },
+        "udp_endpoints": {
+          "host": "127.0.0.1:39388",
+          "old": "127.0.0.1:45926",
+          "new": "127.0.0.1:54471",
+          "p0_host": "127.0.0.1:51911",
+          "p1_old": "127.0.0.1:42954",
+          "p2_new": "127.0.0.1:43638"
+        },
+        "transport": "本机 UDP 数据报承载完整 Ethernet II 帧字节；每个端口为独立临时 UDP 端点"
+      }
+    },
+    {
+      "t_s": 0.0208,
+      "level": "info",
+      "event": "baseline_garp_sent",
+      "detail": {
+        "by": "old",
+        "frame_len": 42,
+        "note": "旧机初始在线，先发一份无偿 ARP 让交换机学到 VMAC->P1"
+      }
+    },
+    {
+      "t_s": 0.021,
+      "level": "info",
+      "event": "mac_learned",
+      "detail": {
+        "mac": "02:00:00:00:00:01",
+        "port_id": "p1_old",
+        "port_label": "P1-旧机侧",
+        "ethertype": "0x0806",
+        "is_virtual_mac": true
+      }
+    },
+    {
+      "t_s": 0.0211,
+      "level": "info",
+      "event": "baseline_garp_received_on_switch",
+      "detail": {
+        "ingress": "p1_old",
+        "src_mac": "02:00:00:00:00:01"
+      }
+    },
+    {
+      "t_s": 0.0211,
+      "level": "info",
+      "event": "switch_flood_broadcast",
+      "detail": {
+        "dst_mac": "ff:ff:ff:ff:ff:ff",
+        "ingress": "p1_old",
+        "egress_ports": [
+          "p0_host",
+          "p2_new"
+        ]
+      }
+    },
+    {
+      "t_s": 0.0212,
+      "level": "info",
+      "event": "host_arp_learned",
+      "detail": {
+        "ip": "192.168.10.1",
+        "mac": "02:00:00:00:00:01",
+        "opcode": 1,
+        "note": "主机从（无偿）ARP 获知虚拟网关 MAC；两机共用同一 VMAC"
+      }
+    },
+    {
+      "t_s": 0.2005,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 1,
+        "icmp_seq16": 1,
+        "at_s": 0.2003,
+        "post_switch": false,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 1,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 0.2006,
+      "level": "info",
+      "event": "mac_learned",
+      "detail": {
+        "mac": "02:10:00:00:00:0a",
+        "port_id": "p0_host",
+        "port_label": "P0-主机侧",
+        "ethertype": "0x0800",
+        "is_virtual_mac": false
+      }
+    },
+    {
+      "t_s": 0.2006,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.1796
+      }
+    },
+    {
+      "t_s": 0.2007,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "old",
+        "seq": 1,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 0.4009,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 2,
+        "icmp_seq16": 2,
+        "at_s": 0.4007,
+        "post_switch": false,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 0.401,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.38
+      }
+    },
+    {
+      "t_s": 0.4011,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "old",
+        "seq": 2,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 0.5086,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 1,
+        "sent_at_s": 0.2003,
+        "post_switch": false,
+        "timeout_s": 0.3,
+        "timed_out_total": 1,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 0.6008,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 3,
+        "icmp_seq16": 3,
+        "at_s": 0.6006,
+        "post_switch": false,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 0.6009,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.5799
+      }
+    },
+    {
+      "t_s": 0.601,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "old",
+        "seq": 3,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 0.7234,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 2,
+        "sent_at_s": 0.4007,
+        "post_switch": false,
+        "timeout_s": 0.3,
+        "timed_out_total": 2,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 0.8005,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 1,
+        "sent_at_s": 0.2003,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 1,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 0.8006,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 4,
+        "icmp_seq16": 4,
+        "at_s": 0.8005,
+        "post_switch": false,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 0.8008,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.7797
+      }
+    },
+    {
+      "t_s": 0.8009,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "old",
+        "seq": 4,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 0.9014,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p1_old",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.1006
+      }
+    },
+    {
+      "t_s": 0.9014,
+      "level": "warning",
+      "event": "probe_reply_orphan",
+      "detail": {
+        "seq": 1,
+        "icmp_seq16": 1,
+        "reply_at_s": 0.9014,
+        "orphan_total": 1,
+        "note": "匹配应答经 UDP 实收，但对应明细已被记录上限回收；整轮计数不回退"
+      }
+    },
+    {
+      "t_s": 0.9076,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 3,
+        "sent_at_s": 0.6006,
+        "post_switch": false,
+        "timeout_s": 0.3,
+        "timed_out_total": 3,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 1.0004,
+      "level": "warning",
+      "event": "switchover",
+      "detail": {
+        "configured_at_s": 1.0,
+        "actual_at_s": 1.0004,
+        "old_role": "旧路由器停止转发（对收到的帧不再应答）",
+        "new_role": "新路由器以同一虚拟 MAC/IP 接管",
+        "note": "交换机不会因旧机静默而清表：VMAC 仍指向 P1，直到新机 GARP 重新学习或表项老化"
+      }
+    },
+    {
+      "t_s": 1.0004,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 2,
+        "sent_at_s": 0.4007,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 2,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.0005,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 5,
+        "icmp_seq16": 5,
+        "at_s": 1.0004,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.0007,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.0994
+      }
+    },
+    {
+      "t_s": 1.1028,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p1_old",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.1022
+      }
+    },
+    {
+      "t_s": 1.1029,
+      "level": "warning",
+      "event": "probe_reply_orphan",
+      "detail": {
+        "seq": 2,
+        "icmp_seq16": 2,
+        "reply_at_s": 1.1029,
+        "orphan_total": 2,
+        "note": "匹配应答经 UDP 实收，但对应明细已被记录上限回收；整轮计数不回退"
+      }
+    },
+    {
+      "t_s": 1.1221,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 4,
+        "sent_at_s": 0.8005,
+        "post_switch": false,
+        "timeout_s": 0.3,
+        "timed_out_total": 4,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 1.2002,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 3,
+        "sent_at_s": 0.6006,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 3,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.2004,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 6,
+        "icmp_seq16": 6,
+        "at_s": 1.2003,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.2005,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.0978
+      }
+    },
+    {
+      "t_s": 1.3019,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p1_old",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.1014
+      }
+    },
+    {
+      "t_s": 1.3019,
+      "level": "warning",
+      "event": "probe_reply_orphan",
+      "detail": {
+        "seq": 3,
+        "icmp_seq16": 3,
+        "reply_at_s": 1.3019,
+        "orphan_total": 3,
+        "note": "匹配应答经 UDP 实收，但对应明细已被记录上限回收；整轮计数不回退"
+      }
+    },
+    {
+      "t_s": 1.3061,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 5,
+        "sent_at_s": 1.0004,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 5,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 1.4011,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 4,
+        "sent_at_s": 0.8005,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 4,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.4013,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 7,
+        "icmp_seq16": 7,
+        "at_s": 1.4011,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.4014,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.0995
+      }
+    },
+    {
+      "t_s": 1.5013,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p1_old",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.0999
+      }
+    },
+    {
+      "t_s": 1.5015,
+      "level": "warning",
+      "event": "probe_reply_orphan",
+      "detail": {
+        "seq": 4,
+        "icmp_seq16": 4,
+        "reply_at_s": 1.5015,
+        "orphan_total": 4,
+        "note": "匹配应答经 UDP 实收，但对应明细已被记录上限回收；整轮计数不回退"
+      }
+    },
+    {
+      "t_s": 1.521,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 6,
+        "sent_at_s": 1.2003,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 6,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 1.6011,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 5,
+        "sent_at_s": 1.0004,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 5,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.6012,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 8,
+        "icmp_seq16": 8,
+        "at_s": 1.6011,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.6014,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.1001
+      }
+    },
+    {
+      "t_s": 1.7038,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 7,
+        "sent_at_s": 1.4011,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 7,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 1.8008,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 6,
+        "sent_at_s": 1.2003,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 6,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.8009,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 9,
+        "icmp_seq16": 9,
+        "at_s": 1.8008,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 1.801,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.2998
+      }
+    },
+    {
+      "t_s": 1.9182,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 8,
+        "sent_at_s": 1.6011,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 8,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 2.0004,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 7,
+        "sent_at_s": 1.4011,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 7,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.0006,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 10,
+        "icmp_seq16": 10,
+        "at_s": 2.0005,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.0007,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.4994
+      }
+    },
+    {
+      "t_s": 2.1021,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 9,
+        "sent_at_s": 1.8008,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 9,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 2.2016,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 8,
+        "sent_at_s": 1.6011,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 8,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.2017,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 11,
+        "icmp_seq16": 11,
+        "at_s": 2.2016,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.2019,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.7006
+      }
+    },
+    {
+      "t_s": 2.315,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 10,
+        "sent_at_s": 2.0005,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 10,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 2.4011,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 9,
+        "sent_at_s": 1.8008,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 9,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.4012,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 12,
+        "icmp_seq16": 12,
+        "at_s": 2.4011,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.4014,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_port": "p1_old",
+        "egress_label": "P1-旧机侧",
+        "mac_age_s": 0.9001
+      }
+    },
+    {
+      "t_s": 2.5189,
+      "level": "info",
+      "event": "mac_aged",
+      "detail": {
+        "mac": "02:00:00:00:00:01",
+        "port_id": "p1_old",
+        "port_label": "P1-旧机侧",
+        "age_s": 1.0176,
+        "aging_s": 1.0,
+        "is_virtual_mac": true,
+        "effect": "表项已删除；后续发往该 MAC 的单播将按未知单播泛洪"
+      }
+    },
+    {
+      "t_s": 2.5291,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 11,
+        "sent_at_s": 2.2016,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 11,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 2.6014,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 10,
+        "sent_at_s": 2.0005,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 10,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.6015,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 13,
+        "icmp_seq16": 13,
+        "at_s": 2.6014,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.6017,
+      "level": "warning",
+      "event": "switch_flood_unknown",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_ports": [
+          "p1_old",
+          "p2_new"
+        ],
+        "reason": "MAC 表无表项或表项已老化，未知单播泛洪",
+        "reaches_new": true
+      }
+    },
+    {
+      "t_s": 2.6018,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "new",
+        "seq": 13,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 2.712,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 12,
+        "sent_at_s": 2.4011,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 12,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 2.8002,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 11,
+        "sent_at_s": 2.2016,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 11,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.8004,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 14,
+        "icmp_seq16": 14,
+        "at_s": 2.8002,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 2.8005,
+      "level": "warning",
+      "event": "switch_flood_unknown",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_ports": [
+          "p1_old",
+          "p2_new"
+        ],
+        "reason": "MAC 表无表项或表项已老化，未知单播泛洪",
+        "reaches_new": true
+      }
+    },
+    {
+      "t_s": 2.8006,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "new",
+        "seq": 14,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 2.9265,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 13,
+        "sent_at_s": 2.6014,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 13,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 3.0017,
+      "level": "warning",
+      "event": "probe_record_evicted",
+      "detail": {
+        "seq": 12,
+        "sent_at_s": 2.4011,
+        "reason": "已超时",
+        "answered": false,
+        "timed_out": true,
+        "late": false,
+        "evicted_total": 12,
+        "retained_records": 2,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 3.0018,
+      "level": "info",
+      "event": "probe_sent",
+      "detail": {
+        "seq": 15,
+        "icmp_seq16": 15,
+        "at_s": 3.0017,
+        "post_switch": true,
+        "frame_len": 58,
+        "dst_mac": "02:00:00:00:00:01",
+        "dst_ip": "192.168.10.1",
+        "retained_records": 3,
+        "record_cap": 3
+      }
+    },
+    {
+      "t_s": 3.0019,
+      "level": "warning",
+      "event": "switch_flood_unknown",
+      "detail": {
+        "dst_mac": "02:00:00:00:00:01",
+        "ingress": "p0_host",
+        "egress_ports": [
+          "p1_old",
+          "p2_new"
+        ],
+        "reason": "MAC 表无表项或表项已老化，未知单播泛洪",
+        "reaches_new": true
+      }
+    },
+    {
+      "t_s": 3.002,
+      "level": "info",
+      "event": "router_echo_reply_delayed",
+      "detail": {
+        "by": "new",
+        "seq": 15,
+        "delay_s": 0.7,
+        "frame_len": 58
+      }
+    },
+    {
+      "t_s": 3.1096,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 14,
+        "sent_at_s": 2.8002,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 14,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 3.303,
+      "level": "info",
+      "event": "mac_learned",
+      "detail": {
+        "mac": "02:00:00:00:00:01",
+        "port_id": "p2_new",
+        "port_label": "P2-新机侧",
+        "ethertype": "0x0800",
+        "is_virtual_mac": true
+      }
+    },
+    {
+      "t_s": 3.303,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p2_new",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.3011
+      }
+    },
+    {
+      "t_s": 3.3031,
+      "level": "warning",
+      "event": "probe_reply_late",
+      "detail": {
+        "seq": 13,
+        "sent_at_s": 2.6014,
+        "reply_at_s": 3.3031,
+        "timeout_s": 0.3,
+        "late_total": 1,
+        "note": "应答在每包应答时限之后才实收：不重复记账、不触发恢复"
+      }
+    },
+    {
+      "t_s": 3.3224,
+      "level": "warning",
+      "event": "probe_timeout",
+      "detail": {
+        "seq": 15,
+        "sent_at_s": 3.0017,
+        "post_switch": true,
+        "timeout_s": 0.3,
+        "timed_out_total": 15,
+        "note": "超时后该记录可被上限回收；此后到达的匹配应答按迟到处理、不再记账"
+      }
+    },
+    {
+      "t_s": 3.5012,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p2_new",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.4993
+      }
+    },
+    {
+      "t_s": 3.5012,
+      "level": "warning",
+      "event": "probe_reply_late",
+      "detail": {
+        "seq": 14,
+        "sent_at_s": 2.8002,
+        "reply_at_s": 3.5012,
+        "timeout_s": 0.3,
+        "late_total": 2,
+        "note": "应答在每包应答时限之后才实收：不重复记账、不触发恢复"
+      }
+    },
+    {
+      "t_s": 3.703,
+      "level": "info",
+      "event": "switch_forward",
+      "detail": {
+        "dst_mac": "02:10:00:00:00:0a",
+        "ingress": "p2_new",
+        "egress_port": "p0_host",
+        "egress_label": "P0-主机侧",
+        "mac_age_s": 0.7011
+      }
+    },
+    {
+      "t_s": 3.703,
+      "level": "warning",
+      "event": "probe_reply_late",
+      "detail": {
+        "seq": 15,
+        "sent_at_s": 3.0017,
+        "reply_at_s": 3.703,
+        "timeout_s": 0.3,
+        "late_total": 3,
+        "note": "应答在每包应答时限之后才实收：不重复记账、不触发恢复"
+      }
+    },
+    {
+      "t_s": 4.0017,
+      "level": "info",
+      "event": "drill_completed",
+      "detail": {
+        "recovered": false,
+        "recovery_seconds_from_switch": null,
+        "probes_total": 15,
+        "probes_sampling_points": 15,
+        "probes_skipped": 0,
+        "probes_evicted": 12,
+        "probes_retained": 3,
+        "probes_timed_out": 15,
+        "probes_late_replies": 3,
+        "probes_duplicate_replies": 0,
+        "probes_orphan_replies": 4,
+        "probes_after_switch": 11,
+        "probes_answered_after_switch": 0,
+        "probes_unanswered_after_switch": 11,
+        "message": "尚未恢复：演练窗口结束前，未收到任何切换后实发探测的时限内匹配应答。"
+      }
+    }
+  ],
+  "probes": [
+    {
+      "seq": 13,
+      "sent_at_s": 2.6014,
+      "post_switch": true,
+      "switch_path": "flood_unknown_unicast",
+      "reply_at_s": null,
+      "answered": false,
+      "timed_out": true,
+      "late": true,
+      "rtt_ms": null,
+      "evicted": false
+    },
+    {
+      "seq": 14,
+      "sent_at_s": 2.8002,
+      "post_switch": true,
+      "switch_path": "flood_unknown_unicast",
+      "reply_at_s": null,
+      "answered": false,
+      "timed_out": true,
+      "late": true,
+      "rtt_ms": null,
+      "evicted": false
+    },
+    {
+      "seq": 15,
+      "sent_at_s": 3.0017,
+      "post_switch": true,
+      "switch_path": "flood_unknown_unicast",
+      "reply_at_s": null,
+      "answered": false,
+      "timed_out": true,
+      "late": true,
+      "rtt_ms": null,
+      "evicted": false
+    }
+  ]
+}

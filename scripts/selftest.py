@@ -23,6 +23,7 @@ import argparse
 import asyncio
 import json
 import os
+import struct
 import sys
 import time
 import urllib.error
@@ -206,6 +207,126 @@ def checks_never(cfg, r):
     return c
 
 
+def checks_cap(cfg, r):
+    """场景⑤ 满额回收 + 迟到回包 + 明细回收后累计计数仍可查。"""
+    c = check_common("cap", cfg, r)
+    cap = cfg["probe_record_cap"]
+    n_sent = r["probes_total"]
+    c += [
+        (r["recovered"] is False, "所有应答都晚于时限：不能触发恢复", f"recovered={r['recovered']}"),
+        (r["probes_sampling_points"] == n_sent and r["probes_skipped"] == 0,
+         "本场景总有可回收记录，采样点全部实发、无跳过",
+         f"points={r['probes_sampling_points']} sent={n_sent} skipped={r['probes_skipped']}"),
+        (n_sent == 15, "网格 0.2~3.0 间隔 0.2 共 15 个采样点全部实发", f"sent={n_sent}"),
+        (r["probes_retained"] == cap, f"结束时实际保留条数恰为上限 {cap}",
+         f"retained={r['probes_retained']} cap={cap}"),
+        (len(r["probes"]) == cap, "probes 明细数组长度等于实际保留条数",
+         f"len(probes)={len(r['probes'])}"),
+        (r["probes_evicted"] == n_sent - cap,
+         "回收条数 = 实发数 − 保留数（最早发出的已超时记录先回收）",
+         f"evicted={r['probes_evicted']} expect={n_sent - cap}"),
+        (bool(find_events(r, "probe_record_evicted")), "事件流含明细回收事件",
+         json.dumps(find_events(r, "probe_record_evicted")[:1], ensure_ascii=False)),
+        (r["probes_timed_out"] == n_sent, "全部实发探测均超过每包应答时限判超时",
+         f"timeout={r['probes_timed_out']} sent={n_sent}"),
+        (r["probes_late_replies"] + r["probes_orphan_replies"] >= 1,
+         "至少有一个延迟回包被实测到（泛洪恢复后的探测拿到迟到回包：明细还在=迟到，已回收=孤儿）",
+         f"late={r['probes_late_replies']} orphan={r['probes_orphan_replies']}"),
+        (r["probes_late_replies"] + r["probes_orphan_replies"] <= n_sent,
+         "迟到+孤儿回包总数不超过实发探测数（每探测至多一个回包）",
+         f"late={r['probes_late_replies']} orphan={r['probes_orphan_replies']} sent={n_sent}"),
+        (r["probes_duplicate_replies"] == 0, "每探测仅一个回包，无重复应答",
+         f"dup={r['probes_duplicate_replies']}"),
+        (r["probes_answered_after_switch"] == 0, "时限内有效应答为 0，主机只给时限内回包记账",
+         f"answered={r['probes_answered_after_switch']}"),
+        # 明细回收后整轮累计计数仍自洽
+        (r["probes_unanswered_after_switch"] == r["probes_after_switch"],
+         "累计口径：切换后探测全部未有效应答（不受明细回收影响）",
+         f"unanswered={r['probes_unanswered_after_switch']} after={r['probes_after_switch']}"),
+        (all(p["timed_out"] and not p["answered"] for p in r["probes"]),
+         "保留明细全部带 timed_out 标记且未记账",
+         json.dumps([(p["seq"], p["timed_out"], p["answered"]) for p in r["probes"]], ensure_ascii=False)),
+    ]
+    # 保留的应是最后发出的 cap 条（回收的总是最早发出的可回收记录）
+    seqs = sorted(p["seq"] for p in r["probes"])
+    c.append((seqs == list(range(n_sent - cap + 1, n_sent + 1)),
+              "保留明细为最后发出的若干条（最早发出的先被回收）", f"seqs={seqs}"))
+    c.append((bool(find_events(r, "probe_timeout")), "事件流含超时事件", ""))
+    late_ev = find_events(r, "probe_reply_late")
+    orphan_ev = find_events(r, "probe_reply_orphan")
+    c.append((bool(late_ev), "事件流含迟到回包事件（不记账）",
+              json.dumps(late_ev[:1], ensure_ascii=False)))
+    c.append((bool(orphan_ev), "事件流含孤儿回包事件（明细已回收）",
+              json.dumps(orphan_ev[:1], ensure_ascii=False)))
+    return c
+
+
+def checks_full_skip(cfg, r):
+    """场景⑥ 满额且全在等应答 → 跳过采样点（skip_sample）；之后超时回收再补发。"""
+    c = check_common("full_skip", cfg, r)
+    n_points = r["probes_sampling_points"]
+    c += [
+        (r["recovered"] is False, "切换后探测走旧端口无应答：不恢复",
+         f"recovered={r['recovered']}"),
+        (r["probes_skipped"] >= 1, "满额且全在等应答期间至少跳过 1 个采样点",
+         f"skipped={r['probes_skipped']}"),
+        (r["probes_total"] + r["probes_skipped"] == n_points,
+         "计划采样点 = 实发数 + 跳过数（守恒）",
+         f"sent={r['probes_total']} skipped={r['probes_skipped']} points={n_points}"),
+        (r["probes_retained"] == cfg["probe_record_cap"], "结束时保留条数恰为上限",
+         f"retained={r['probes_retained']} cap={cfg['probe_record_cap']}"),
+        (r["probes_evicted"] >= 1, "存在明细回收（超时记录回收后才能继续发）",
+         f"evicted={r['probes_evicted']}"),
+        (len(r["probes"]) == cfg["probe_record_cap"],
+         "probes 明细数组长度等于实际保留条数", f"len={len(r['probes'])}"),
+        (bool(find_events(r, "probe_sample_skipped")), "事件流含采样点跳过事件",
+         json.dumps(find_events(r, "probe_sample_skipped")[:1], ensure_ascii=False)),
+        (bool(find_events(r, "probe_record_evicted")), "事件流含明细回收事件", ""),
+        # 跳过只可能发生在“满额且无一条可回收（全在等应答）”时
+        (all(e["detail"].get("retained_records") == cfg["probe_record_cap"]
+             for e in find_events(r, "probe_sample_skipped")),
+         "每次跳过发生时保留条数都等于上限（证明当时确实满额）",
+         json.dumps([e["detail"] for e in find_events(r, "probe_sample_skipped")], ensure_ascii=False)),
+        (r["probes_answered_after_switch"] == 0, "切换后无时限内有效应答",
+         f"answered_post={r['probes_answered_after_switch']}"),
+    ]
+    return c
+
+
+def checks_full_wait(cfg, r):
+    """场景⑦ wait_for_slot：等待空位再补发，仍按 probe_stop_s 停发。"""
+    c = check_common("full_wait", cfg, r)
+    n_points = r["probes_sampling_points"]
+    c += [
+        (r["recovered"] is False, "切换后探测无有效应答：不恢复", f"recovered={r['recovered']}"),
+        (r["probes_sampling_points"] == 5, "网格 0.2~1.0 共 5 个计划采样点",
+         f"points={n_points}"),
+        (r["probes_total"] + r["probes_skipped"] == n_points,
+         "计划采样点 = 实发数 + 跳过数（守恒）",
+         f"sent={r['probes_total']} skipped={r['probes_skipped']} points={n_points}"),
+        (r["probes_total"] > cfg["probe_record_cap"],
+         "等待策略生效：应答回收出空位后补发，实发数超过记录上限",
+         f"sent={r['probes_total']} cap={cfg['probe_record_cap']}"),
+        (r["probes_skipped"] >= 1, "到停发时刻仍满额：至少 1 个采样点等不到空位被跳过",
+         f"skipped={r['probes_skipped']}"),
+        (r["probes_retained"] == cfg["probe_record_cap"], "保留条数等于上限 2",
+         f"retained={r['probes_retained']}"),
+        (r["probes_evicted"] >= 1, "等待期间有记录应答后被回收，腾出补发空位",
+         f"evicted={r['probes_evicted']}"),
+        (bool(find_events(r, "probe_sample_skipped")), "事件流含等待至停发后的跳过事件", ""),
+    ]
+    skip_events = find_events(r, "probe_sample_skipped")
+    c.append((all("waited_s" in e["detail"] for e in skip_events),
+              "跳过事件带实际等待秒数 waited_s（证明走的是等待而非直接跳过）",
+              json.dumps([e["detail"] for e in skip_events], ensure_ascii=False)))
+    # 等待策略下，补发时刻不早于对应网格时刻（没有破坏“按原定时间停发”）
+    last_sent = max(p["sent_at_s"] for p in r["probes"])
+    c.append((last_sent <= cfg["probe_stop_s"] + 0.15,
+              "最后一条实发探测不晚于 probe_stop_s 之后一个网格抖动，仍按原定时间停发",
+              f"last_sent={last_sent} stop={cfg['probe_stop_s']}"))
+    return c
+
+
 SCENARIOS: list[dict[str, Any]] = [
     {
         "key": "normal",
@@ -255,7 +376,146 @@ SCENARIOS: list[dict[str, Any]] = [
         "check": checks_never,
         "duration_hint_s": 4.0,
     },
+    {
+        "key": "cap",
+        "title": "场景⑤ 满额回收+迟到回包（cap=3，时限0.3s，回包延迟0.7s，老化1s 保证全程有回包）",
+        "cfg": {
+            "probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 3.0,
+            "switch_at_s": 1.0, "aging_s": 1.0,
+            "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0,
+            "lose_first_garp": False,
+            "probe_record_cap": 3, "reply_timeout_s": 0.3,
+            "record_full_policy": "skip_sample", "reply_delay_s": 0.7,
+        },
+        "check": checks_cap,
+        "duration_hint_s": 4.5,
+    },
+    {
+        "key": "full_skip",
+        "title": "场景⑥ 满额且全在等应答→跳过采样点（skip_sample，时限2s 内不超时）",
+        "cfg": {
+            "probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 2.0,
+            "switch_at_s": 1.0, "aging_s": 60.0,
+            "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0,
+            "lose_first_garp": False,
+            "probe_record_cap": 3, "reply_timeout_s": 2.0,
+            "record_full_policy": "skip_sample", "reply_delay_s": 0.5,
+        },
+        "check": checks_full_skip,
+        "duration_hint_s": 3.2,
+    },
+    {
+        "key": "full_wait",
+        "title": "场景⑦ 满额等待空位（wait_for_slot，回包延迟0.5s，按原停发时刻停发）",
+        "cfg": {
+            "probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 1.0,
+            "switch_at_s": 0.8, "aging_s": 60.0,
+            "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0,
+            "lose_first_garp": False,
+            "probe_record_cap": 2, "reply_timeout_s": 0.9,
+            "record_full_policy": "wait_for_slot", "reply_delay_s": 0.5,
+        },
+        "check": checks_full_wait,
+        "duration_hint_s": 2.2,
+    },
 ]
+
+
+# --------------------------------------------------------------------------- #
+# 白盒：ICMP 序号回绕、迟到/重复/孤儿应答的记账口径（直接驱动引擎与 UDP 端点）
+# --------------------------------------------------------------------------- #
+def _build_reply_frame(seq: int, sent_mono: float) -> bytes:
+    """按引擎帧格式构造一个主机视角的匹配 Echo Reply（载荷含完整 32 位序号）。"""
+    sys.path.insert(0, str(REPO_ROOT))
+    from app import frames as F  # noqa: E402
+
+    data = struct.pack(F.PROBE_PAYLOAD_FMT, F.PROBE_MAGIC, seq, sent_mono)
+    icmp = F.build_icmp_echo(F.ICMP_ECHO_REPLY, F.PROBE_IDENT, seq & 0xFFFF, data)
+    ip = F.build_ipv4(F.str_ip("192.168.10.1"), F.str_ip("192.168.10.10"), 1, icmp,
+                      ident=F.PROBE_IDENT)
+    return F.build_ethernet(F.str_mac("02:10:00:00:00:0a"),
+                            F.str_mac(VIRTUAL_MAC), F.ETH_P_IP, ip)
+
+
+async def _wrap_async() -> dict[str, Any]:
+    sys.path.insert(0, str(REPO_ROOT))
+    from app.engine import DrillEngine  # noqa: E402
+    from app.models import DrillConfig  # noqa: E402
+
+    cfg = DrillConfig(
+        probe_start_s=0.3, probe_interval_s=0.4, probe_stop_s=5.6,
+        switch_at_s=2.0, aging_s=60.0, garp_max=0,
+        probe_record_cap=2, reply_timeout_s=0.3,
+    )
+    engine = DrillEngine(cfg)
+    await engine._setup_network()
+    try:
+        # 1) 回绕序号：完整序号 65536 与 65537，ICMP 首部 16 位分别为 0 与 1
+        engine.switch_mono = time.monotonic()
+        engine.switch_t = engine.rel_t(engine.switch_mono)
+        engine._send_probe()   # seq=1（先占一个名额，便于制造回收）
+        engine._next_seq = 65535
+        engine._send_probe()   # seq=65536，icmp_seq16=0
+        wrap_seq = 65536
+        assert engine.probes[wrap_seq].seq == wrap_seq
+        assert (wrap_seq & 0xFFFF) == 0
+
+        # 2) 用“回绕后的首部序号 0 + 载荷完整序号 65536”构造应答，必须匹配到同一条
+        frame = _build_reply_frame(wrap_seq, engine.probes[wrap_seq].sent_mono)
+        engine._on_host_datagram(frame, ("127.0.0.1", 0))
+        assert engine.probes[wrap_seq].answered, "回绕序号应答未被认准"
+        assert engine._post_answered_total >= 1
+
+        # 3) 再注入一次同一应答：重复，不二次记账
+        engine._on_host_datagram(frame, ("127.0.0.1", 0))
+        assert engine.probes_duplicate_replies == 1
+        assert engine._all_answered_total == 1
+
+        # 4) 回收一条已应答明细后，迟到的同序号应答变成孤儿（不回退累计计数）
+        evicted = engine._reclaim_oldest()
+        assert evicted is not None and engine.probes_evicted == 1
+        engine._on_host_datagram(frame, ("127.0.0.1", 0))
+        assert engine.probes_orphan_replies == 1
+        assert engine._all_answered_total == 1
+
+        # 5) 新探测超时后注入应答：迟到，只记事件不记账
+        engine._send_probe()   # seq=65537，icmp_seq16=1
+        late_seq = 65537
+        engine._timeout_sweep(engine.probes[late_seq].sent_mono + cfg.reply_timeout_s + 0.01)
+        assert engine.probes[late_seq].timed_out
+        late_frame = _build_reply_frame(late_seq, engine.probes[late_seq].sent_mono)
+        engine._on_host_datagram(late_frame, ("127.0.0.1", 0))
+        assert engine.probes_late_replies == 1
+        assert not engine.probes[late_seq].answered
+        assert engine.probes[late_seq].late
+        assert engine._all_answered_total == 1
+        return {
+            "duplicate": engine.probes_duplicate_replies,
+            "orphan": engine.probes_orphan_replies,
+            "late": engine.probes_late_replies,
+            "evicted": engine.probes_evicted,
+            "answered_total": engine._all_answered_total,
+            "wrap_seq_recognized": True,
+        }
+    finally:
+        await engine._cleanup()
+
+
+def run_wrap_whitebox() -> list[tuple[bool, str, str]]:
+    print("\n== 白盒：ICMP 序号回绕认准 + 重复/孤儿/迟到记账 ==")
+    stats = asyncio.run(_wrap_async())
+    checks = [
+        (stats["answered_total"] == 1, "回绕探测(65536→首部0)的应答按载荷完整序号认准且仅记账一次",
+         json.dumps(stats, ensure_ascii=False)),
+        (stats["duplicate"] == 1, "重复应答计入 probes_duplicate_replies 且不二次记账", ""),
+        (stats["orphan"] == 1 and stats["evicted"] >= 1,
+         "明细回收后同序号应答计为孤儿，整轮有效记账不回退", ""),
+        (stats["late"] == 1, "超时后的应答计为迟到、不恢复 answered 状态", ""),
+        (stats["wrap_seq_recognized"] is True, "ICMP 首部序号回绕（65536→0）仍认准对应探测", ""),
+    ]
+    for ok, desc, detail in checks:
+        print(f"  [{PASS if ok else FAIL}] {desc}" + (f"  | {detail}" if (detail and not ok) else ""))
+    return checks
 
 
 # --------------------------------------------------------------------------- #
@@ -370,15 +630,24 @@ def main() -> int:
     parser.add_argument("--base-url", default=os.environ.get("BASE_URL", "http://127.0.0.1:8000"))
     parser.add_argument("--inprocess", action="store_true", help="直接在进程内运行引擎，不走 HTTP")
     parser.add_argument("--scenario", choices=[s["key"] for s in SCENARIOS], help="只运行指定场景")
+    parser.add_argument("--wrap-only", action="store_true",
+                        help="只运行 ICMP 序号回绕白盒测试（自动包含 --inprocess 语义）")
     args = parser.parse_args()
 
     print("=" * 78)
     print("虚拟网关换机断时长演练 · 自测")
-    print(f"模式: {'inprocess' if args.inprocess else 'HTTP ' + args.base_url}")
+    print(f"模式: {'inprocess' if (args.inprocess or args.wrap_only) else 'HTTP ' + args.base_url}")
     print("=" * 78)
 
-    if args.inprocess:
+    extra: list[tuple[bool, str, str]] = []
+    if args.wrap_only:
+        extra = run_wrap_whitebox()
+        results: list[tuple[str, bool, list[tuple[bool, str, str]]]] = [("wrap", True, extra)]
+    elif args.inprocess:
         results = run_inprocess(args.scenario)
+        if not args.scenario:
+            extra = run_wrap_whitebox()
+            results.append(("wrap", True, extra))
     else:
         results = run_http(args.base_url.rstrip("/"), args.scenario)
 

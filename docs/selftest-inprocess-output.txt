@@ -1,0 +1,142 @@
+==============================================================================
+虚拟网关换机断时长演练 · 自测
+模式: inprocess
+==============================================================================
+
+== 场景① 正常换机（首份 GARP 正常到达） ==
+  配置: {"probe_start_s": 0.3, "probe_interval_s": 0.4, "probe_stop_s": 5.6, "switch_at_s": 2.0, "aging_s": 6.0, "garp_max": 3, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false}
+  结束 status=completed 墙钟=6.6s 恢复=True 恢复耗时=0.3022s
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 正常换机后应恢复
+  [PASS] 恢复探测应为切换后首条探测 #6(t=2.3s)
+  [PASS] 恢复时长约 0.3s（首份 GARP 立即学习，下一个探测点到达）
+  [PASS] 切换后首条探测时刻 ≈2.3s
+  [PASS] GARP 实发3/到达3/丢失0
+  [PASS] 恢复前无丢失探测（#6 即首条切换后探测）
+  [PASS] 切换后共 9 个探测点(2.3~5.5)
+  [PASS] 演练结束时切换后探测全部有应答
+  [PASS] #6 经交换机精确转发到新机 P2 并应答
+  [PASS] 事件流含 VMAC 从 P1 迁移到 P2 的 mac_moved
+  [PASS] 存在 recovery_detected 事件
+
+== 场景② 首份通告丢失（丢帧占额度，第二份成功） ==
+  配置: {"probe_start_s": 0.3, "probe_interval_s": 0.4, "probe_stop_s": 5.6, "switch_at_s": 2.0, "aging_s": 6.0, "garp_max": 2, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": true}
+  结束 status=completed 墙钟=6.6s 恢复=True 恢复耗时=0.7017s
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 首份丢失、第二份到达后应恢复
+  [PASS] 恢复探测应为 #7(t=2.7s，第二份 GARP 于2.5s 到达)
+  [PASS] 恢复时长约 0.7s（等待第二份 GARP + 下一个探测点）
+  [PASS] GARP 实发2（含丢失1）/到达1，丢失占额度
+  [PASS] 恢复前恰有 1 个丢失探测 #6(2.3s 仍走旧 P1)
+  [PASS] 结束时仅 #6 无应答
+  [PASS] 事件流含首份 GARP 链路丢失事件
+  [PASS] #6 仍按旧表项转发到已静默的 P1，无应答（丢失）
+  [PASS] #7 经更新后的表项转发到 P2 新机并应答
+  [PASS] 第二份 GARP 触发 VMAC P1→P2 迁移
+
+== 场景③ 额度用尽后的老化（唯一 GARP 丢失，老化后泛洪恢复） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.3, "probe_stop_s": 7.4, "switch_at_s": 1.5, "aging_s": 2.0, "garp_max": 1, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": true}
+  结束 status=completed 墙钟=8.4s 恢复=True 恢复耗时=1.9998s
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 额度用尽且无 GARP 成功时，老化+泛洪后仍应恢复
+  [PASS] 恢复探测应为 #12(t=3.5s，老化后首个网格探测)
+  [PASS] 恢复时长≈老化时间(2s)量级：切换1.5s + 旧表项约3.4s老化 + 探测网格
+  [PASS] 唯一一份 GARP 丢失、额度(1)用尽、零到达
+  [PASS] 恢复前 #6~#11 共 6 个探测被送往旧 P1 而丢失
+  [PASS] 结束时恰有这 6 个探测无应答
+  [PASS] 事件流含 VMAC 表项老化事件（reaper 或查表老化）
+  [PASS] 事件流含 VMAC 未知单播泛洪事件
+  [PASS] 泛洪探测得到新机应答后，交换机在 P2 重新学到 VMAC
+  [PASS] #11(t=3.2s) 老化前仍转发旧 P1，丢失
+  [PASS] #12(t=3.5s) 表项已老化，走未知单播泛洪到达新机并拿到应答
+
+== 场景④ 始终无应答（无 GARP、老化未到，报尚未恢复） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.25, "probe_stop_s": 3.0, "switch_at_s": 1.0, "aging_s": 60.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false}
+  结束 status=completed 墙钟=4.0s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 无通告且老化未到：必须判定未恢复
+  [PASS] 恢复时长/序号/首个应答时刻均为 null
+  [PASS] 结论报文明确包含“尚未恢复”
+  [PASS] garp_max=0 时不发任何通告
+  [PASS] 切换后共 8 个探测
+  [PASS] 8 个切换后探测全部丢失并计入丢失数
+  [PASS] 所有切换后探测均被送往旧 P1 且无应答
+  [PASS] 不应出现 recovery_detected 事件
+
+== 场景⑤ 满额回收+迟到回包（cap=3，时限0.3s，回包延迟0.7s，老化1s 保证全程有回包） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 3.0, "switch_at_s": 1.0, "aging_s": 1.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false, "probe_record_cap": 3, "reply_timeout_s": 0.3, "record_full_policy": "skip_sample", "reply_delay_s": 0.7}
+  结束 status=completed 墙钟=4.0s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 所有应答都晚于时限：不能触发恢复
+  [PASS] 本场景总有可回收记录，采样点全部实发、无跳过
+  [PASS] 网格 0.2~3.0 间隔 0.2 共 15 个采样点全部实发
+  [PASS] 结束时实际保留条数恰为上限 3
+  [PASS] probes 明细数组长度等于实际保留条数
+  [PASS] 回收条数 = 实发数 − 保留数（最早发出的已超时记录先回收）
+  [PASS] 事件流含明细回收事件
+  [PASS] 全部实发探测均超过每包应答时限判超时
+  [PASS] 至少有一个延迟回包被实测到（泛洪恢复后的探测拿到迟到回包：明细还在=迟到，已回收=孤儿）
+  [PASS] 迟到+孤儿回包总数不超过实发探测数（每探测至多一个回包）
+  [PASS] 每探测仅一个回包，无重复应答
+  [PASS] 时限内有效应答为 0，主机只给时限内回包记账
+  [PASS] 累计口径：切换后探测全部未有效应答（不受明细回收影响）
+  [PASS] 保留明细全部带 timed_out 标记且未记账
+  [PASS] 保留明细为最后发出的若干条（最早发出的先被回收）
+  [PASS] 事件流含超时事件
+  [PASS] 事件流含迟到回包事件（不记账）
+  [PASS] 事件流含孤儿回包事件（明细已回收）
+
+== 场景⑥ 满额且全在等应答→跳过采样点（skip_sample，时限2s 内不超时） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 2.0, "switch_at_s": 1.0, "aging_s": 60.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false, "probe_record_cap": 3, "reply_timeout_s": 2.0, "record_full_policy": "skip_sample", "reply_delay_s": 0.5}
+  结束 status=completed 墙钟=3.0s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 切换后探测走旧端口无应答：不恢复
+  [PASS] 满额且全在等应答期间至少跳过 1 个采样点
+  [PASS] 计划采样点 = 实发数 + 跳过数（守恒）
+  [PASS] 结束时保留条数恰为上限
+  [PASS] 存在明细回收（超时记录回收后才能继续发）
+  [PASS] probes 明细数组长度等于实际保留条数
+  [PASS] 事件流含采样点跳过事件
+  [PASS] 事件流含明细回收事件
+  [PASS] 每次跳过发生时保留条数都等于上限（证明当时确实满额）
+  [PASS] 切换后无时限内有效应答
+
+== 场景⑦ 满额等待空位（wait_for_slot，回包延迟0.5s，按原停发时刻停发） ==
+  配置: {"probe_start_s": 0.2, "probe_interval_s": 0.2, "probe_stop_s": 1.0, "switch_at_s": 0.8, "aging_s": 60.0, "garp_max": 0, "garp_interval_s": 0.5, "garp_start_offset_s": 0.0, "lose_first_garp": false, "probe_record_cap": 2, "reply_timeout_s": 0.9, "record_full_policy": "wait_for_slot", "reply_delay_s": 0.5}
+  结束 status=completed 墙钟=2.0s 恢复=False 恢复耗时=Nones
+  [PASS] 演练正常结束
+  [PASS] 无引擎异常事件
+  [PASS] 结果回显配置一致
+  [PASS] 切换后探测无有效应答：不恢复
+  [PASS] 网格 0.2~1.0 共 5 个计划采样点
+  [PASS] 计划采样点 = 实发数 + 跳过数（守恒）
+  [PASS] 等待策略生效：应答回收出空位后补发，实发数超过记录上限
+  [PASS] 到停发时刻仍满额：至少 1 个采样点等不到空位被跳过
+  [PASS] 保留条数等于上限 2
+  [PASS] 等待期间有记录应答后被回收，腾出补发空位
+  [PASS] 事件流含等待至停发后的跳过事件
+  [PASS] 跳过事件带实际等待秒数 waited_s（证明走的是等待而非直接跳过）
+  [PASS] 最后一条实发探测不晚于 probe_stop_s 之后一个网格抖动，仍按原定时间停发
+
+== 白盒：ICMP 序号回绕认准 + 重复/孤儿/迟到记账 ==
+  [PASS] 回绕探测(65536→首部0)的应答按载荷完整序号认准且仅记账一次
+  [PASS] 重复应答计入 probes_duplicate_replies 且不二次记账
+  [PASS] 明细回收后同序号应答计为孤儿，整轮有效记账不回退
+  [PASS] 超时后的应答计为迟到、不恢复 answered 状态
+  [PASS] ICMP 首部序号回绕（65536→0）仍认准对应探测
+
+==============================================================================
+汇总: 场景 8 个，断言 104 条，通过 104 条，失败 0 条
+自测结果: ✅ 全部通过
